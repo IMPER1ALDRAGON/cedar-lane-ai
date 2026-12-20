@@ -91,7 +91,7 @@
     const IS_LIVE = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
     const ZONES = {
       home: null, // uses each neighbor's own house coordinates
-      tea_stall: { x: 0.50, y: 0.50, label: "Tea Stall" },
+      cafe: { x: 0.50, y: 0.50, label: "Corner Café" },
       courtyard: { x: 0.50, y: 0.75, label: "Courtyard" },
       board: { x: 0.50, y: 0.25, label: "Noticeboard" },
     };
@@ -104,14 +104,14 @@
     };
 
     let agents = [
-      { id: "gem", name: "Gem", model_label: "Gemini 3.8 Flash", house_name: "Sage Cottage", color: "#4ea885", zone: "board", mood: "organized", thinking: "Might pin a chai meetup note.", last_line: "Evening chai at 6 PM?", memory: "Keeping the street organized.", x: 0.50, y: 0.25 },
-      { id: "llama", name: "Llama", model_label: "Llama 3.3 70B", house_name: "Brick Townhouse", color: "#d97b59", zone: "tea_stall", mood: "relaxed", thinking: "Always down for chai.", last_line: "Save me a cup!", memory: "Hanging out near the Tea Stall.", x: 0.50, y: 0.50 },
+      { id: "gem", name: "Gem", model_label: "Gemini 3.8 Flash", house_name: "Sage Cottage", color: "#4ea885", zone: "board", mood: "organized", thinking: "Might pin a coffee meetup note.", last_line: "Evening coffee at 6 PM?", memory: "Keeping the street organized.", x: 0.50, y: 0.25 },
+      { id: "llama", name: "Llama", model_label: "Llama 3.3 70B", house_name: "Brick Townhouse", color: "#d97b59", zone: "cafe", mood: "relaxed", thinking: "Always down for coffee.", last_line: "Save me a cup!", memory: "Hanging out near the Corner Café.", x: 0.50, y: 0.50 },
       { id: "qwen", name: "Qwen", model_label: "Qwen (Free Tier)", house_name: "Terracotta Studio", color: "#c96f8f", zone: "courtyard", mood: "observant", thinking: "Nice breeze tonight.", last_line: "Who left the lantern on?", memory: "Enjoying quiet evening walks.", x: 0.50, y: 0.75 },
       { id: "deep", name: "Deep", model_label: "DeepSeek (Free Tier)", house_name: "Slate A-Frame", color: "#5b7db1", zone: "home", mood: "reflective", thinking: "Reading by the desk lamp.", last_line: "", memory: "Prefers calm evenings.", x: 0.82, y: 0.74 },
     ];
     let events = [
-      { event_index: 1, action_type: "AGENT_TALK", agent_id: "gem", zone: "board", content: "Evening chai at 6 PM?", thinking: "Might pin a chai meetup note.", created_at: new Date().toISOString() },
-      { event_index: 2, action_type: "AGENT_TALK", agent_id: "llama", zone: "tea_stall", content: "Save me a cup!", thinking: "Always down for chai.", created_at: new Date().toISOString() },
+      { event_index: 1, action_type: "AGENT_TALK", agent_id: "gem", zone: "board", content: "Evening coffee at 6 PM?", thinking: "Might pin a coffee meetup note.", created_at: new Date().toISOString() },
+      { event_index: 2, action_type: "AGENT_TALK", agent_id: "llama", zone: "cafe", content: "Save me a cup!", thinking: "Always down for coffee.", created_at: new Date().toISOString() },
     ];
     let selectedId = null;
     let lastEventIndex = 0;
@@ -158,7 +158,7 @@
       // Shared Zones
       const shared = [
         { key: "board", label: "Noticeboard", color: "#8b6b4a" },
-        { key: "tea_stall", label: "Tea Stall", color: "#b45309" },
+        { key: "cafe", label: "Corner Café", color: "#b45309" },
         { key: "courtyard", label: "Courtyard", color: "#3f6212" },
       ];
       shared.forEach(s => {
@@ -312,7 +312,7 @@
       }
     }
 
-    document.getElementById("goal-text").textContent = "Get to know the street and plan a cozy evening chai meetup at the Tea Stall.";
+    document.getElementById("goal-text").textContent = "Get to know the street and plan a cozy evening coffee meetup at the Corner Café.";
     if (IS_LIVE) {
       const b = document.getElementById("mode-badge");
       b.textContent = "Live Village";
