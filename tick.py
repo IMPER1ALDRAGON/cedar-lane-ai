@@ -27,6 +27,8 @@ HEADERS = {
 
 def sb_get(path):
     r = requests.get(f"{SUPABASE_URL}/rest/v1/{path}", headers=HEADERS, timeout=20)
+    if not r.ok:
+        print("STATUS:", r.status_code, "BODY:", r.text)
     r.raise_for_status()
     return r.json()
 
