@@ -11,6 +11,9 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_FALLBACK_MODEL = os.environ.get("GROQ_FALLBACK_MODEL", "llama-3.1-8b-instant")
 QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen/qwen3-235b-a22b:free")
 DEEP_MODEL = os.environ.get("DEEP_MODEL", "deepseek/deepseek-r1:free")
 
@@ -35,30 +38,35 @@ def sb_get(path):
 
 def sb_post(table, payload):
     r = requests.post(f"{SUPABASE_URL}/rest/v1/{table}", headers=HEADERS, json=payload, timeout=20)
+    if not r.ok:
+        print("POST STATUS:", r.status_code, "BODY:", r.text)
     r.raise_for_status()
     return r.json()
 
 
 def sb_patch(table, match_query, payload):
     r = requests.patch(f"{SUPABASE_URL}/rest/v1/{table}?{match_query}", headers=HEADERS, json=payload, timeout=20)
+    if not r.ok:
+        print("PATCH STATUS:", r.status_code, "BODY:", r.text)
     r.raise_for_status()
     return r.json()
 
 
-def call_gemini(prompt):
+def call_gemini(prompt, model=GEMINI_MODEL):
     if not GEMINI_API_KEY:
         raise RuntimeError("Missing GEMINI_API_KEY")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.85},
     }
     r = requests.post(url, json=body, timeout=30)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f"Gemini({model}) {r.status_code}: {r.text[:300]}")
     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def call_groq(prompt, model="llama-3.3-70b-versatile"):
+def call_groq(prompt, model=GROQ_MODEL):
     if not GROQ_API_KEY:
         raise RuntimeError("Missing GROQ_API_KEY")
     url = "https://api.groq.com/openai/v1/chat/completions"
@@ -68,8 +76,14 @@ def call_groq(prompt, model="llama-3.3-70b-versatile"):
         "response_format": {"type": "json_object"},
         "temperature": 0.85,
     }
-    r = requests.post(url, headers={"Authorization": f"Bearer {GROQ_API_KEY}"}, json=body, timeout=30)
-    r.raise_for_status()
+    r = requests.post(
+        url,
+        headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
+        json=body,
+        timeout=30,
+    )
+    if not r.ok:
+        raise RuntimeError(f"Groq({model}) {r.status_code}: {r.text[:300]}")
     return r.json()["choices"][0]["message"]["content"]
 
 
@@ -82,30 +96,44 @@ def call_openrouter(prompt, model):
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.85,
     }
-    r = requests.post(url, headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"}, json=body, timeout=40)
-    r.raise_for_status()
+    r = requests.post(
+        url,
+        headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json"},
+        json=body,
+        timeout=40,
+    )
+    if not r.ok:
+        raise RuntimeError(f"OpenRouter({model}) {r.status_code}: {r.text[:300]}")
     return r.json()["choices"][0]["message"]["content"]
 
 
 def ask_agent(agent_id, prompt):
     routes = {
         "gem": lambda: call_gemini(prompt),
-        "llama": lambda: call_groq(prompt),
+        "llama": lambda: call_groq(prompt, GROQ_MODEL),
         "qwen": lambda: call_openrouter(prompt, QWEN_MODEL),
         "deep": lambda: call_openrouter(prompt, DEEP_MODEL),
     }
-    # Try assigned model first, then free fallbacks so a single 429 doesn't stall the village
-    fallback_order = [routes[agent_id], lambda: call_gemini(prompt), lambda: call_groq(prompt, "llama-3.1-8b-instant")]
-    last_err = None
-    for fn in fallback_order:
+    fallback_order = [
+        ("primary", routes.get(agent_id, lambda: call_gemini(prompt))),
+        ("gemini", lambda: call_gemini(prompt)),
+        ("groq_fallback", lambda: call_groq(prompt, GROQ_FALLBACK_MODEL)),
+        ("openrouter_qwen", lambda: call_openrouter(prompt, QWEN_MODEL)),
+        ("openrouter_deep", lambda: call_openrouter(prompt, DEEP_MODEL)),
+    ]
+    errors = []
+    for label, fn in fallback_order:
         try:
             raw = fn().strip()
             if raw.startswith("```"):
-                raw = raw.split("```")[1].replace("json", "", 1).strip()
+                raw = raw.split("```", 2)[1]
+                if raw.lstrip().startswith("json"):
+                    raw = raw.lstrip()[4:]
+                raw = raw.strip()
             return json.loads(raw)
         except Exception as e:
-            last_err = e
-    raise RuntimeError(f"All providers failed for {agent_id}: {last_err}")
+            errors.append(f"{label}: {e}")
+    raise RuntimeError(f"All providers failed for {agent_id} -> " + " | ".join(errors))
 
 
 def build_prompt(agent, all_agents, recent_events, goal, now_ist, visitor_note=None):
@@ -154,7 +182,6 @@ def main():
     agents = sb_get("agents?order=id.asc")
     recent_events = list(reversed(sb_get("events?order=event_index.desc&limit=10")))
 
-    # Check if any approved visitor message is waiting
     pending = sb_get("visitor_messages?approved=eq.true&processed=eq.false&order=created_at.asc&limit=1")
     visitor_note = None
     if pending:
@@ -168,7 +195,6 @@ def main():
         })
         sb_patch("visitor_messages", f"id=eq.{msg['id']}", {"processed": True})
 
-    # Pick 2 neighbors for a mini-scene per tick
     picked = random.sample(agents, k=min(2, len(agents)))
     for agent in picked:
         prompt = build_prompt(agent, agents, recent_events, state["current_goal"], now_ist, visitor_note)
@@ -200,7 +226,6 @@ def main():
         }
         inserted = sb_post("events", event_payload)
         recent_events.extend(inserted)
-        # Update local snapshot so the 2nd neighbor reacts to the 1st neighbor immediately
         agent["zone"] = new_zone
         agent["mood"] = mood
         visitor_note = None
