@@ -11,11 +11,11 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 GROQ_FALLBACK_MODEL = os.environ.get("GROQ_FALLBACK_MODEL", "llama-3.1-8b-instant")
-QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen/qwen3-235b-a22b:free")
-DEEP_MODEL = os.environ.get("DEEP_MODEL", "deepseek/deepseek-r1:free")
+QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen/qwen3.7-plus")
+DEEP_MODEL = os.environ.get("DEEP_MODEL", "qwen/qwen3.7-plus")
 
 IST = timezone(timedelta(hours=5, minutes=30))
 ZONES = ["home", "tea_stall", "courtyard", "board"]
@@ -109,20 +109,21 @@ def call_openrouter(prompt, model):
 
 def ask_agent(agent_id, prompt):
     routes = {
-        "gem": lambda: call_gemini(prompt),
+        "gem": lambda: call_gemini(prompt, GEMINI_MODEL),
         "llama": lambda: call_groq(prompt, GROQ_MODEL),
         "qwen": lambda: call_openrouter(prompt, QWEN_MODEL),
         "deep": lambda: call_openrouter(prompt, DEEP_MODEL),
     }
-    fallback_order = [
-        ("primary", routes.get(agent_id, lambda: call_gemini(prompt))),
-        ("gemini", lambda: call_gemini(prompt)),
-        ("groq_fallback", lambda: call_groq(prompt, GROQ_FALLBACK_MODEL)),
-        ("openrouter_qwen", lambda: call_openrouter(prompt, QWEN_MODEL)),
-        ("openrouter_deep", lambda: call_openrouter(prompt, DEEP_MODEL)),
-    ]
+    candidates = [("primary", routes.get(agent_id, lambda: call_gemini(prompt, GEMINI_MODEL)))]
+    if GEMINI_API_KEY:
+        candidates.append(("gemini", lambda: call_gemini(prompt, GEMINI_MODEL)))
+    if OPENROUTER_API_KEY:
+        candidates.append(("openrouter_qwen", lambda: call_openrouter(prompt, QWEN_MODEL)))
+    if GROQ_API_KEY:
+        candidates.append(("groq_fallback", lambda: call_groq(prompt, GROQ_FALLBACK_MODEL)))
+
     errors = []
-    for label, fn in fallback_order:
+    for label, fn in candidates:
         try:
             raw = fn().strip()
             if raw.startswith("```"):
