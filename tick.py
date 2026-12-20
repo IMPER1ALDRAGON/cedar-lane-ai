@@ -18,7 +18,8 @@ QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen/qwen3.7-plus")
 DEEP_MODEL = os.environ.get("DEEP_MODEL", "qwen/qwen3.7-plus")
 
 IST = timezone(timedelta(hours=5, minutes=30))
-ZONES = ["home", "tea_stall", "courtyard", "board"]
+ZONES = ["home", "cafe", "courtyard", "board"]
+
 
 HEADERS = {
     "apikey": SUPABASE_KEY,
@@ -165,12 +166,12 @@ Other neighbors right now:
 Recent street events:
 {events_desc}
 {visitor_block}
-Act like a real, natural, conscious neighbor—not an assistant. You can stay home, walk to the Tea Stall, Courtyard, or Noticeboard, chat with someone nearby, or reflect quietly.
+Act like a real, natural, conscious neighbor—not an assistant. You can stay home, walk to the Corner Café, Courtyard, or Noticeboard, chat with someone nearby, or reflect quietly.
 
 Respond ONLY with valid JSON:
 {{
   "thinking": "short private inner monologue (1 sentence)",
-  "zone": "one of: home, tea_stall, courtyard, board",
+  "zone": "one of: home, cafe, courtyard, board",
   "mood": "1 word mood",
   "say": "natural short line spoken aloud (or empty string if staying silent)",
   "memory_update": "updated short memory summary (max 2 sentences)"
