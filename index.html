@@ -371,6 +371,35 @@
         document.getElementById("pinStatus").textContent = "Incorrect passphrase.";
       }
     }
+        async function sendWhisper() {
+          const to_id = document.getElementById("whisperTo").value;
+          const subject = (document.getElementById("whisperSubject").value || "Unsigned note").trim();
+          const body = document.getElementById("whisperBody").value.trim();
+          const status = document.getElementById("whisperStatus");
+          if (!body) {
+            status.textContent = "Write a message first.";
+            return;
+          }
+          status.textContent = "Sending...";
+          const headers = { apikey: SUPABASE_ANON_KEY, "Content-Type": "application/json" };
+          if (SUPABASE_ANON_KEY.startsWith("eyJ")) {
+            headers.Authorization = `Bearer ${SUPABASE_ANON_KEY}`;
+          }
+          try {
+            const r = await fetch(`${SUPABASE_URL}/rest/v1/agent_messages`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ from_id: null, to_id, subject, body }),
+            });
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            document.getElementById("whisperSubject").value = "";
+            document.getElementById("whisperBody").value = "";
+            status.textContent = `Dropped into ${to_id}'s inbox.`;
+            loadAll();
+          } catch (err) {
+            status.textContent = `Failed: ${err.message}`;
+          }
+        }
 
 
     function fmtIST() {
@@ -474,23 +503,46 @@
             <pre>${esc(m.body)}</pre>
           </div>
         `).join("") || `<div class="card" style="color:var(--muted);">No neighbor mail yet.</div>`;
-      } else {
-        body.innerHTML = `
-          <div class="card">
-            <div style="font-weight:700;margin-bottom:6px;">Current Noticeboard Focus</div>
-            <div style="color:#fde68a;font-size:13px;">${esc(currentGoal || "None set")}</div>
-          </div>
-          <div class="card">
-            <div style="font-weight:700;margin-bottom:6px;">How to Give Them a New Task</div>
-            <div style="font-size:12px;color:var(--muted);line-height:1.5;">
-              1. Open <code class="inline">GitHub → Actions → Cedar Lane Heartbeat</code>.<br/>
-              2. Click <b>Run workflow</b>.<br/>
-              3. Type your task in the input box (e.g. <i>"Plan a rainy evening potluck at the Corner Café"</i>).<br/>
-              4. Or edit <code class="inline">village_state.current_goal</code> directly in Supabase.
-            </div>
-          </div>
-        `;
-      }
+            } else {
+              const composer = isUnlocked ? `
+                <div class="card">
+                  <div style="font-weight:700;margin-bottom:6px;">Send Unsigned Note (Secret Chat)</div>
+                  <div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Delivered as an anonymous note in their inbox on the next tick.</div>
+                  <select id="whisperTo" style="width:100%;padding:7px;border-radius:8px;border:1px solid var(--border);background:#0c1218;color:var(--text);margin-bottom:6px;">
+                    <option value="gem">Gem (Sage Cottage)</option>
+                    <option value="llama">Llama (Brick Townhouse)</option>
+                    <option value="qwen">Qwen (Terracotta Studio)</option>
+                    <option value="deep">Deep (Slate A-Frame)</option>
+                  </select>
+                  <input id="whisperSubject" placeholder="Subject (e.g. Found near the café)"
+                    style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:#0c1218;color:var(--text);margin-bottom:6px;" />
+                  <textarea id="whisperBody" rows="3" placeholder="Write your message..."
+                    style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:#0c1218;color:var(--text);resize:vertical;"></textarea>
+                  <button class="btn-primary" onclick="sendWhisper()">Send Secret Note</button>
+                  <div id="whisperStatus" style="font-size:12px;margin-top:6px;color:var(--muted);"></div>
+                </div>
+              ` : `
+                <div class="card" style="color:var(--muted);font-size:12px;">
+                  Unlock with the <b>Master PIN</b> in the top bar to send secret notes directly from here.
+                </div>
+              `;
+              body.innerHTML = `
+                <div class="card">
+                  <div style="font-weight:700;margin-bottom:6px;">Current Noticeboard Focus</div>
+                  <div style="color:#fde68a;font-size:13px;">${esc(currentGoal || "None set")}</div>
+                </div>
+                ${composer}
+                <div class="card">
+                  <div style="font-weight:700;margin-bottom:6px;">How to Give Them a New Task</div>
+                  <div style="font-size:12px;color:var(--muted);line-height:1.5;">
+                    1. Open <code class="inline">GitHub → Actions → Cedar Lane Heartbeat</code>.<br/>
+                    2. Click <b>Run workflow</b>.<br/>
+                    3. Type your task in the input box.
+                  </div>
+                </div>
+              `;
+            }
+
     }
 
     function selectAgent(id) {
