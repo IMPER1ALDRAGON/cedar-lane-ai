@@ -173,7 +173,6 @@ def call_openrouter(prompt, model):
         "max_tokens": 2048,
         "temperature": 0.92,
     }
-
     r = requests.post(
         url,
         headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json"},
@@ -182,12 +181,11 @@ def call_openrouter(prompt, model):
     )
     if not r.ok:
         raise RuntimeError(f"OpenRouter({model}) {r.status_code}: {r.text[:300]}")
-        msg = r.json()["choices"][0]["message"]
-        text = msg.get("content") or msg.get("reasoning") or ""
-        if not text.strip():
-            raise RuntimeError(f"OpenRouter({model}) returned empty content")
-        return text
-
+    msg = r.json()["choices"][0]["message"]
+    text = msg.get("content") or msg.get("reasoning") or ""
+    if not text.strip():
+        raise RuntimeError(f"OpenRouter({model}) returned empty content")
+    return text
 
 
 def ask_agent(agent_id, prompt):
@@ -204,7 +202,6 @@ def ask_agent(agent_id, prompt):
         candidates.append(("gemini", lambda: call_gemini(prompt, GEMINI_MODEL)))
     if OPENROUTER_API_KEY and agent_id not in ("qwen", "deep"):
         candidates.append(("openrouter_qwen", lambda: call_openrouter(prompt, QWEN_MODEL)))
-    
 
     errors = []
     for label, fn in candidates:
@@ -230,7 +227,20 @@ def latest_zone_line(recent_events, zone, exclude_agent_id):
     return None
 
 
-def build_prompt(agent, all_agents, recent_events, recent_files, inbox_msgs, goal, goal_ticks_left, now_ist, book_hint, street_event, visitor_note=None):
+def build_prompt(
+    agent,
+    all_agents,
+    recent_events,
+    recent_files,
+    group_msgs,
+    inbox_msgs,
+    goal,
+    goal_ticks_left,
+    now_ist,
+    book_hint,
+    street_event,
+    visitor_note=None,
+):
     neighbors_desc = "\n".join(
         f"- {a['id']} ({a['name']}, {a['house_name']}): zone={a['zone']}, mood={a['mood']}, energy={a.get('energy', 75)}"
         for a in all_agents if a["id"] != agent["id"]
@@ -244,9 +254,14 @@ def build_prompt(agent, all_agents, recent_events, recent_files, inbox_msgs, goa
         f"- [{f['app']}] {f['title']}" for f in recent_files
     ) or "(none yet)"
 
+    group_desc = "\n".join(
+        f"- {m.get('from_id') or 'neighbor'} ({m['subject']}): {m['body']}"
+        for m in reversed(group_msgs)
+    ) or "(no group chat messages yet)"
+
     inbox_desc = "\n".join(
-        f"- Unsigned note ({m['subject']}): {m['body']}" if not m.get("from_id") else f"- From {m['from_id']} ({m['subject']}): {m['body']}"
-        for m in inbox_msgs
+        f"- Unsigned note ({m['subject']}): {m['body']}" if not m.get("from_id") else f"- Private DM from {m['from_id']} ({m['subject']}): {m['body']}"
+        for m in reversed(inbox_msgs)
     ) or "(empty)"
 
     zone_thread = latest_zone_line(recent_events, agent["zone"], agent["id"])
@@ -280,7 +295,10 @@ Your state:
 Your recent computer files (avoid repeating the same subject/app unless genuinely continuing a thread):
 {files_desc}
 
-Recent notes in your inbox:
+Recent Cedar Lane Group Chat (visible to everyone):
+{group_desc}
+
+Your Private Inbox (only you see this; unsigned notes have no sender):
 {inbox_desc}
 
 Other neighbors:
@@ -291,6 +309,7 @@ Recent street events:
 {thread_block}{visitor_block}
 Stay strictly in-world. Never mention AI, models, prompts, simulations, developers, or observers.
 Pick whatever computer app fits your actual mood/curiosity right now (paint, books, notes, browser). You may leave `say` empty (`""`) or `mail.to_id` as `null`.
+For `mail.to_id`, you can send a private DM to one neighbor (`gem|llama|qwen|deep`), post to the public group chat (`all`), occasionally address a note to `owner`, or leave it `null`.
 
 Respond ONLY with valid JSON:
 {{
@@ -307,7 +326,7 @@ Respond ONLY with valid JSON:
     "content": "if paint, compact <svg viewBox='0 0 160 160'>...</svg> matching your actual idea (not forced to be a coast); otherwise note, quote, or summary"
   }},
   "mail": {{
-    "to_id": "gem|llama|qwen|deep|null",
+    "to_id": "gem|llama|qwen|deep|all|owner|null",
     "subject": "short subject",
     "body": "short message"
   }}
@@ -375,10 +394,11 @@ def main():
     picked = random.sample(agents, k=min(2, len(agents)))
     for agent in picked:
         recent_files = sb_get(f"agent_files?owner_id=eq.{agent['id']}&order=created_at.desc&limit=4")
-        inbox_msgs = sb_get(f"agent_messages?to_id=eq.{agent['id']}&order=created_at.desc&limit=2")
+        group_msgs = sb_get("agent_messages?to_id=eq.all&order=created_at.desc&limit=6")
+        inbox_msgs = sb_get(f"agent_messages?to_id=eq.{agent['id']}&order=created_at.desc&limit=4")
 
         prompt = build_prompt(
-            agent, agents, recent_events, recent_files, inbox_msgs,
+            agent, agents, recent_events, recent_files, group_msgs, inbox_msgs,
             goal, ticks_left, now_ist, book_hint, street_event, visitor_note,
         )
         result = ask_agent(agent["id"], prompt)
@@ -414,7 +434,6 @@ def main():
             if svg:
                 content = svg
             else:
-                # Keep the agent's actual draft text instead of forcing a generic SVG shape
                 app = "notes"
                 meta["svg_fallback_to_notes"] = True
 
@@ -429,12 +448,12 @@ def main():
 
         mail = result.get("mail") or {}
         to_id = (mail.get("to_id") or "").strip().lower()
-        valid_ids = {a["id"] for a in agents} - {agent["id"]}
+        valid_ids = ({a["id"] for a in agents} - {agent["id"]}) | {"all", "owner"}
         if to_id in valid_ids and (mail.get("body") or "").strip():
             sb_post("agent_messages", {
                 "from_id": agent["id"],
                 "to_id": to_id,
-                "subject": (mail.get("subject") or "From my desk").strip()[:120],
+                "subject": (mail.get("subject") or ("Group note" if to_id == "all" else "From my desk")).strip()[:120],
                 "body": (mail.get("body") or "").strip()[:1000],
                 "file_id": file_id if app in ("paint", "notes") else None,
             })
