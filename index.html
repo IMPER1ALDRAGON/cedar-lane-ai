@@ -251,7 +251,9 @@
       <span id="clock">--:-- IST</span>
       <span id="modeBadge" class="badge demo">Loading</span>
       <button class="icon-btn" onclick="loadAll()">Refresh</button>
+      <button class="icon-btn" id="pinBtn" onclick="openPinModal()">Unlock PIN</button>
     </div>
+
   </header>
 
   <div class="workspace">
@@ -298,6 +300,23 @@
     </div>
   </div>
 
+  <div id="pinModal" class="modal-backdrop" onclick="if(event.target===this)closePinModal()">
+    <div class="os-window" style="width:min(380px,100%);height:auto;">
+      <div class="os-titlebar">
+        <span>Master PIN</span>
+        <button class="icon-btn" onclick="closePinModal()">Close</button>
+      </div>
+      <div class="os-content">
+        <div style="font-size:12px;color:var(--muted);">Enter your passphrase to unlock owner tools.</div>
+        <input id="pinInput" type="password" placeholder="Passphrase"
+          style="width:100%;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:#0c1218;color:var(--text);" />
+        <button class="btn-primary" onclick="verifyPin()">Unlock</button>
+        <div id="pinStatus" style="font-size:12px;color:#fca5a5;"></div>
+      </div>
+    </div>
+  </div>
+
+
   <script>
     const SUPABASE_URL = "https://hsghvkexuxnuxdpkqmyj.supabase.co";
     const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhzZ2h2a2V4dXhudXhkcGtxbXlqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc3OTAxNzUsImV4cCI6MjExMzM2NjE3NX0.3lU7_848sGjpzGeGQzGw0s6kEDkTjoPb31L_VMBOlB0";
@@ -320,6 +339,39 @@
     let selectedAgentId = null;
     let activeSideTab = "inspector";
     let activeApp = "paint";
+
+    const MASTER_PIN_HASH = "8c8296add758741d8a4200ebc76f4ff24a793b41000b4d78fb9e5247ad460ebc";
+    let isUnlocked = sessionStorage.getItem("cedar_pin_ok") === "1";
+    
+    async function sha256Hex(str) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+      return [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, "0")).join("");
+    }
+    
+    function openPinModal() {
+      document.getElementById("pinInput").value = "";
+      document.getElementById("pinStatus").textContent = "";
+      document.getElementById("pinModal").classList.add("open");
+    }
+    
+    function closePinModal() {
+      document.getElementById("pinModal").classList.remove("open");
+    }
+    
+    async function verifyPin() {
+      const val = document.getElementById("pinInput").value;
+      const hash = await sha256Hex(val);
+      if (MASTER_PIN_HASH !== "REPLACE_WITH_YOUR_SHA256_HEX" && hash === MASTER_PIN_HASH) {
+        isUnlocked = true;
+        sessionStorage.setItem("cedar_pin_ok", "1");
+        document.getElementById("pinBtn").textContent = "Unlocked";
+        closePinModal();
+        if (typeof renderSidebar === "function") renderSidebar();
+      } else {
+        document.getElementById("pinStatus").textContent = "Incorrect passphrase.";
+      }
+    }
+
 
     function fmtIST() {
       return new Date().toLocaleTimeString("en-IN", {
