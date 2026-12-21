@@ -832,6 +832,106 @@
         errBar.textContent = `Supabase fetch failed: ${err.message}`;
       }
     }
+        // === CEDAR LANE ATMOSPHERE & WEATHER ===
+    let weatherMode = "auto"; // "auto" | "clear" | "rain" | "fireflies"
+
+    function getISTHour() {
+      const h = new Date().toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false,
+      });
+      return parseInt(h, 10) || 0;
+    }
+
+    function applyAtmosphere() {
+      const map = document.getElementById("map");
+      if (!map) return;
+
+      const hr = getISTHour();
+      map.classList.remove("time-morning", "time-day", "time-dusk", "time-night");
+      let timeClass = "time-day";
+      let timeLabel = "Day";
+      if (hr >= 5 && hr < 10) { timeClass = "time-morning"; timeLabel = "Morning"; }
+      else if (hr >= 10 && hr < 16) { timeClass = "time-day"; timeLabel = "Day"; }
+      else if (hr >= 16 && hr < 19) { timeClass = "time-dusk"; timeLabel = "Dusk"; }
+      else { timeClass = "time-night"; timeLabel = "Night"; }
+      map.classList.add(timeClass);
+
+      // Inject streetlamps once
+      if (!map.querySelector(".lamp")) {
+        [[28, 43], [52, 43], [28, 66], [52, 66], [36, 54]].forEach(([x, y]) => {
+          const lamp = document.createElement("div");
+          lamp.className = "lamp";
+          lamp.style.left = `${x}%`;
+          lamp.style.top = `${y}%`;
+          map.appendChild(lamp);
+        });
+      }
+
+      // Inject weather overlay container once
+      let layer = document.getElementById("weatherLayer");
+      if (!layer) {
+        layer = document.createElement("div");
+        layer.id = "weatherLayer";
+        map.appendChild(layer);
+      }
+
+      // Inject toggle bar once
+      if (!map.querySelector(".atmosphere-bar")) {
+        const bar = document.createElement("div");
+        bar.className = "atmosphere-bar";
+        bar.innerHTML = `
+          <span id="atmoTimeLabel" style="padding:3px 6px;color:#cbd5e1;opacity:0.85;">${timeLabel}</span>
+          <button class="atmo-btn active" data-w="auto" onclick="setWeather('auto')">Auto</button>
+          <button class="atmo-btn" data-w="clear" onclick="setWeather('clear')">Clear</button>
+          <button class="atmo-btn" data-w="rain" onclick="setWeather('rain')">Rain</button>
+          <button class="atmo-btn" data-w="fireflies" onclick="setWeather('fireflies')">Fireflies</button>
+        `;
+        map.appendChild(bar);
+      } else {
+        const lbl = document.getElementById("atmoTimeLabel");
+        if (lbl) lbl.textContent = timeLabel;
+      }
+
+      // Resolve effective weather
+      let active = weatherMode;
+      if (active === "auto") {
+        active = (timeClass === "time-night" || timeClass === "time-dusk") ? "fireflies" : "clear";
+      }
+
+      layer.innerHTML = "";
+      if (active === "rain") {
+        for (let i = 0; i < 42; i++) {
+          const d = document.createElement("div");
+          d.className = "raindrop";
+          d.style.left = `${Math.random() * 105}%`;
+          d.style.animationDuration = `${0.6 + Math.random() * 0.45}s`;
+          d.style.animationDelay = `${Math.random() * 1.2}s`;
+          layer.appendChild(d);
+        }
+      } else if (active === "fireflies") {
+        for (let i = 0; i < 18; i++) {
+          const f = document.createElement("div");
+          f.className = "firefly";
+          f.style.left = `${8 + Math.random() * 84}%`;
+          f.style.top = `${15 + Math.random() * 72}%`;
+          f.style.animationDuration = `${2.2 + Math.random() * 2.5}s`;
+          f.style.animationDelay = `${Math.random() * 2}s`;
+          layer.appendChild(f);
+        }
+      }
+    }
+
+    function setWeather(mode) {
+      weatherMode = mode;
+      document.querySelectorAll(".atmo-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.w === mode);
+      });
+      applyAtmosphere();
+    }
+
+    applyAtmosphere();
+    setInterval(applyAtmosphere, 60000);
+
 
     loadAll();
     setInterval(loadAll, 30000);
