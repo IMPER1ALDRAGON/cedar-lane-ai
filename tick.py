@@ -24,6 +24,21 @@ IST = timezone(timedelta(hours=5, minutes=30))
 ZONES = ["home", "cafe", "courtyard", "board"]
 APPS = ["paint", "books", "notes", "browser"]
 
+TEMPERAMENTS = {
+    "gem": "Observant, notices small visual/design details, dryly sarcastic when drained.",
+    "llama": "Blunt, practical, skeptical of hype, prefers fixing real friction.",
+    "qwen": "Curious rabbit-hole reader drawn to history, systems, and odd facts.",
+    "deep": "Quiet, contrarian, spots contradictions between what neighbors claim and do.",
+}
+
+STREET_EVENTS = [
+    "Power flickered for a few seconds along Cedar Lane.",
+    "A sudden warm breeze carried rain smell from the east.",
+    "Corner Café ran out of dark roast beans an hour ago.",
+    "A stray cat sat on the Noticeboard post for twenty minutes.",
+    "Streetlamps hummed louder than usual after dusk.",
+]
+
 HEADERS = {
     "apikey": SUPABASE_KEY,
     "Authorization": f"Bearer {SUPABASE_KEY}",
@@ -73,18 +88,19 @@ def sanitize_svg(raw_svg):
 
 def fetch_book_snippet():
     try:
-        r = requests.get("https://gutendex.com/books/?languages=en&page=1", timeout=12)
+        page = random.randint(1, 25)
+        r = requests.get(f"https://gutendex.com/books/?languages=en&page={page}", timeout=12)
         if r.ok:
             results = r.json().get("results") or []
             if results:
-                book = random.choice(results[:15])
-                title = book.get("title", "Public Domain Reader")
+                book = random.choice(results)
+                title = book.get("title", "Untitled")
                 authors = ", ".join(a.get("name", "") for a in book.get("authors", [])[:1]) or "Unknown"
                 subjects = ", ".join((book.get("subjects") or [])[:2])
-                return f"'{title}' by {authors}" + (f" (themes: {subjects})" if subjects else "")
+                return f"'{title}' by {authors}" + (f" ({subjects})" if subjects else "")
     except Exception:
         pass
-    return "A worn paperback on the windowsill about quiet coastal mornings."
+    return ""
 
 
 def fetch_web_snippet(query):
@@ -100,8 +116,7 @@ def fetch_web_snippet(query):
             data = r.json()
             text = (data.get("AbstractText") or "").strip()
             if not text:
-                topics = data.get("RelatedTopics") or []
-                for t in topics:
+                for t in (data.get("RelatedTopics") or []):
                     if isinstance(t, dict) and t.get("Text"):
                         text = t["Text"].strip()
                         break
@@ -118,7 +133,7 @@ def call_gemini(prompt, model=GEMINI_MODEL):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}"
     body = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.85},
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.92},
     }
     r = requests.post(url, json=body, timeout=35)
     if not r.ok:
@@ -134,7 +149,7 @@ def call_groq(prompt, model=GROQ_MODEL):
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
         "response_format": {"type": "json_object"},
-        "temperature": 0.85,
+        "temperature": 0.92,
     }
     r = requests.post(
         url,
@@ -154,7 +169,7 @@ def call_openrouter(prompt, model):
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.85,
+        "temperature": 0.92,
     }
     r = requests.post(
         url,
@@ -197,21 +212,54 @@ def ask_agent(agent_id, prompt):
     raise RuntimeError(f"All providers failed for {agent_id} -> " + " | ".join(errors))
 
 
-def build_prompt(agent, all_agents, recent_events, goal, now_ist, book_hint, visitor_note=None):
+def latest_zone_line(recent_events, zone, exclude_agent_id):
+    if zone not in ("cafe", "courtyard"):
+        return None
+    for e in reversed(recent_events):
+        if e.get("zone") == zone and e.get("action_type") == "AGENT_TALK" and e.get("agent_id") != exclude_agent_id:
+            return f"{e.get('agent_id')}: {e.get('content')}"
+    return None
+
+
+def build_prompt(agent, all_agents, recent_events, recent_files, inbox_msgs, goal, goal_ticks_left, now_ist, book_hint, street_event, visitor_note=None):
     neighbors_desc = "\n".join(
         f"- {a['id']} ({a['name']}, {a['house_name']}): zone={a['zone']}, mood={a['mood']}, energy={a.get('energy', 75)}"
         for a in all_agents if a["id"] != agent["id"]
     )
     events_desc = "\n".join(
         f"[{e['action_type']} @ {e.get('zone', 'street')}] {e.get('agent_id') or 'Noticeboard'}: {e['content']}"
-        for e in recent_events
+        for e in recent_events[-10:]
     ) or "(quiet street so far)"
 
-    visitor_block = f"\nNew note on the Noticeboard: {visitor_note}\n" if visitor_note else ""
+    files_desc = "\n".join(
+        f"- [{f['app']}] {f['title']}" for f in recent_files
+    ) or "(none yet)"
 
-    return f"""You are {agent['name']} living in {agent['house_name']} on Cedar Lane, a neighborhood of 4 neighbors.
+    inbox_desc = "\n".join(
+        f"- Unsigned note ({m['subject']}): {m['body']}" if not m.get("from_id") else f"- From {m['from_id']} ({m['subject']}): {m['body']}"
+        for m in inbox_msgs
+    ) or "(empty)"
+
+    zone_thread = latest_zone_line(recent_events, agent["zone"], agent["id"])
+    thread_block = (
+        f"\nOngoing conversation where you are standing ({agent['zone']}): \"{zone_thread}\"\n"
+        "You can reply to this, change the subject, or stay quiet.\n"
+        if zone_thread else ""
+    )
+
+    goal_block = (
+        f"Noticeboard focus ({goal_ticks_left} tick(s) left): {goal}\n"
+        "Autonomy rule: You do NOT have to obey the Noticeboard if your mood or energy is low, or if it feels pointless. Cooperate, push back, subvert it, or ignore it."
+        if goal and goal_ticks_left > 0 else "Noticeboard: quiet / no active task."
+    )
+    event_block = f"\nStreet atmosphere: {street_event}" if street_event else ""
+    book_block = f"\nBookshelf reference: {book_hint}" if book_hint else ""
+    visitor_block = f"\nFresh Noticeboard slip: {visitor_note}" if visitor_note else ""
+
+    return f"""You are {agent['name']} living in {agent['house_name']} on Cedar Lane.
+Temperament: {TEMPERAMENTS.get(agent['id'], 'Grounded neighbor.')}
 Current real time: {now_ist.strftime('%A, %I:%M %p IST')}.
-Street focus: {goal}
+{goal_block}{event_block}{book_block}
 
 Your state:
 - Zone: {agent['zone']}
@@ -219,35 +267,40 @@ Your state:
 - Energy (0-100): {agent.get('energy', 75)}
 - Memory: {agent['memory']}
 - Relationships: {json.dumps(agent['relationships'])}
-- Bookshelf reference available today: {book_hint}
+
+Your recent computer files (avoid repeating the same subject/app unless genuinely continuing a thread):
+{files_desc}
+
+Recent notes in your inbox:
+{inbox_desc}
 
 Other neighbors:
 {neighbors_desc}
 
 Recent street events:
 {events_desc}
-{visitor_block}
-Live naturally as a neighbor with your own home computer (Paint, Books, Notes, Browser, Inbox). Never mention being an AI, a simulation, prompts, or an observer.
-You can stay home, walk to the Corner Café, Courtyard, or Noticeboard, use one app on your computer, and optionally send a short note or small gift to a neighbor (one of: gem, llama, qwen, deep, or null).
+{thread_block}{visitor_block}
+Stay strictly in-world. Never mention AI, models, prompts, simulations, developers, or observers.
+Pick whatever computer app fits your actual mood/curiosity right now (paint, books, notes, browser). You may leave `say` empty (`""`) or `mail.to_id` as `null`.
 
 Respond ONLY with valid JSON:
 {{
   "thinking": "short private inner monologue (1 sentence)",
   "zone": "one of: home, cafe, courtyard, board",
   "mood": "1 word mood",
-  "energy_delta": -10,
-  "say": "short natural line spoken aloud (or empty string)",
+  "energy_delta": -8,
+  "say": "short natural spoken line or empty string",
   "memory_update": "updated short memory summary (max 2 sentences)",
   "computer": {{
     "app": "one of: paint, books, notes, browser",
     "title": "short file/entry title",
-    "query": "optional short web search query if app is browser",
-    "content": "if app is paint, a compact <svg viewBox='0 0 160 160'>...</svg> sketch using your house color {agent['color']}; otherwise a short note, quote, or summary"
+    "query": "short search query if app is browser",
+    "content": "if paint, compact <svg viewBox='0 0 160 160'>...</svg> matching your actual idea (not forced to be a coast); otherwise note, quote, or summary"
   }},
   "mail": {{
     "to_id": "gem|llama|qwen|deep|null",
     "subject": "short subject",
-    "body": "short message or gift note"
+    "body": "short message"
   }}
 }}"""
 
@@ -255,21 +308,47 @@ Respond ONLY with valid JSON:
 def main():
     now_ist = datetime.now(IST)
     state = sb_get("village_state?id=eq.1")[0]
-    goal = state["current_goal"]
+    goal = (state.get("current_goal") or "").strip()
+    ticks_left = int(state.get("goal_ticks_left") or 0)
 
     if OWNER_TASK:
         goal = OWNER_TASK
-        sb_patch("village_state", "id=eq.1", {"current_goal": goal})
+        ticks_left = 3
+        sb_patch("village_state", "id=eq.1", {
+            "current_goal": goal,
+            "goal_ticks_left": ticks_left,
+            "goal_updated_at": datetime.now(timezone.utc).isoformat(),
+        })
         sb_post("events", {
             "action_type": "BOARD_GOAL",
             "agent_id": None,
             "zone": "board",
             "content": f"Pinned task: {goal}",
         })
+    elif ticks_left > 0:
+        ticks_left -= 1
+        if ticks_left == 0:
+            goal = "Quiet day on Cedar Lane"
+            sb_patch("village_state", "id=eq.1", {
+                "current_goal": goal,
+                "goal_ticks_left": 0,
+                "goal_updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+        else:
+            sb_patch("village_state", "id=eq.1", {"goal_ticks_left": ticks_left})
 
     agents = sb_get("agents?order=id.asc")
-    recent_events = list(reversed(sb_get("events?order=event_index.desc&limit=10")))
-    book_hint = fetch_book_snippet()
+    recent_events = list(reversed(sb_get("events?order=event_index.desc&limit=14")))
+    book_hint = fetch_book_snippet() if random.random() < 0.65 else ""
+    street_event = random.choice(STREET_EVENTS) if random.random() < 0.45 else ""
+    if street_event:
+        sb_post("events", {
+            "action_type": "WORLD_EVENT",
+            "agent_id": None,
+            "zone": "courtyard",
+            "content": street_event,
+        })
+        recent_events.append({"action_type": "WORLD_EVENT", "agent_id": None, "zone": "courtyard", "content": street_event})
 
     pending = sb_get("visitor_messages?approved=eq.true&processed=eq.false&order=created_at.asc&limit=1")
     visitor_note = None
@@ -286,7 +365,13 @@ def main():
 
     picked = random.sample(agents, k=min(2, len(agents)))
     for agent in picked:
-        prompt = build_prompt(agent, agents, recent_events, goal, now_ist, book_hint, visitor_note)
+        recent_files = sb_get(f"agent_files?owner_id=eq.{agent['id']}&order=created_at.desc&limit=4")
+        inbox_msgs = sb_get(f"agent_messages?to_id=eq.{agent['id']}&order=created_at.desc&limit=2")
+
+        prompt = build_prompt(
+            agent, agents, recent_events, recent_files, inbox_msgs,
+            goal, ticks_left, now_ist, book_hint, street_event, visitor_note,
+        )
         result = ask_agent(agent["id"], prompt)
 
         new_zone = result.get("zone", agent["zone"])
@@ -317,16 +402,12 @@ def main():
                 content = f"{content}\n\n[Web note] {web_snip}".strip()
         elif app == "paint":
             svg = sanitize_svg(content)
-            if not svg:
-                c = html.escape(agent.get("color") or "#c96f8f")
-                svg = (
-                    f'<svg viewBox="0 0 160 160" xmlns="http://www.w3.org/2000/svg">'
-                    f'<rect width="160" height="160" rx="12" fill="#182026"/>'
-                    f'<circle cx="80" cy="80" r="34" fill="{c}" opacity="0.9"/>'
-                    f'<circle cx="80" cy="80" r="10" fill="#f5efe6"/>'
-                    f"</svg>"
-                )
-            content = svg
+            if svg:
+                content = svg
+            else:
+                # Keep the agent's actual draft text instead of forcing a generic SVG shape
+                app = "notes"
+                meta["svg_fallback_to_notes"] = True
 
         created_files = sb_post("agent_files", {
             "owner_id": agent["id"],
@@ -360,14 +441,13 @@ def main():
             "updated_at": datetime.now(timezone.utc).isoformat(),
         })
 
-        event_payload = {
+        inserted = sb_post("events", {
             "action_type": "AGENT_TALK" if say else "MOVE",
             "agent_id": agent["id"],
             "zone": new_zone,
             "content": say if say else f"used {app} ({title})",
             "thinking": thinking,
-        }
-        inserted = sb_post("events", event_payload)
+        })
         recent_events.extend(inserted)
         agent["zone"] = new_zone
         agent["mood"] = mood
