@@ -170,9 +170,10 @@ def call_openrouter(prompt, model):
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 1200,
+        "max_tokens": 2048,
         "temperature": 0.92,
     }
+
     r = requests.post(
         url,
         headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json"},
@@ -181,7 +182,12 @@ def call_openrouter(prompt, model):
     )
     if not r.ok:
         raise RuntimeError(f"OpenRouter({model}) {r.status_code}: {r.text[:300]}")
-    return r.json()["choices"][0]["message"]["content"]
+        msg = r.json()["choices"][0]["message"]
+        text = msg.get("content") or msg.get("reasoning") or ""
+        if not text.strip():
+            raise RuntimeError(f"OpenRouter({model}) returned empty content")
+        return text
+
 
 
 def ask_agent(agent_id, prompt):
