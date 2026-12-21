@@ -16,7 +16,8 @@ OWNER_TASK = (os.environ.get("OWNER_TASK") or "").strip()
 
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
-GROQ_FALLBACK_MODEL = os.environ.get("GROQ_FALLBACK_MODEL", "llama-3.1-8b-instant")
+GROQ_FALLBACK_MODEL = os.environ.get("GROQ_FALLBACK_MODEL", "llama-3.3-70b-versatile")
+
 QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen/qwen3.7-plus")
 DEEP_MODEL = os.environ.get("DEEP_MODEL", "qwen/qwen3.7-plus")
 
@@ -169,6 +170,7 @@ def call_openrouter(prompt, model):
     body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 1200,
         "temperature": 0.92,
     }
     r = requests.post(
@@ -190,12 +192,13 @@ def ask_agent(agent_id, prompt):
         "deep": lambda: call_openrouter(prompt, DEEP_MODEL),
     }
     candidates = [("primary", routes.get(agent_id, lambda: call_gemini(prompt, GEMINI_MODEL)))]
-    if GEMINI_API_KEY:
-        candidates.append(("gemini", lambda: call_gemini(prompt, GEMINI_MODEL)))
-    if OPENROUTER_API_KEY:
-        candidates.append(("openrouter_qwen", lambda: call_openrouter(prompt, QWEN_MODEL)))
     if GROQ_API_KEY:
         candidates.append(("groq_fallback", lambda: call_groq(prompt, GROQ_FALLBACK_MODEL)))
+    if GEMINI_API_KEY:
+        candidates.append(("gemini", lambda: call_gemini(prompt, GEMINI_MODEL)))
+    if OPENROUTER_API_KEY and agent_id not in ("qwen", "deep"):
+        candidates.append(("openrouter_qwen", lambda: call_openrouter(prompt, QWEN_MODEL)))
+    
 
     errors = []
     for label, fn in candidates:
