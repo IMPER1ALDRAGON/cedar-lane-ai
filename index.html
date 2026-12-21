@@ -669,24 +669,34 @@
             </div>
           `;
         }).join("") || `<div class="card" style="color:var(--muted);">No events yet.</div>`;
-      } else if (activeSideTab === "mail") {
-        body.innerHTML = messages.slice(0, 20).map((m) => `
-          <div class="feed-item">
-            <div class="feed-meta"><b>${esc(m.from_id || "neighbor")} → ${esc(m.to_id)}</b><span>${esc(m.subject)}</span></div>
-            <pre>${esc(m.body)}</pre>
-          </div>
-        `).join("") || `<div class="card" style="color:var(--muted);">No neighbor mail yet.</div>`;
+            } else if (activeSideTab === "mail") {
+              body.innerHTML = messages.slice(0, 20).map((m) => {
+                const isGroup = m.to_id === "all";
+                const label = isGroup
+                  ? `${esc(m.from_id || "neighbor")} → ALL (Group Chat)`
+                  : `${esc(m.from_id || "neighbor")} → ${esc(m.to_id)}`;
+                const border = isGroup ? "border-left:3px solid #eab308;" : "";
+                return `
+                  <div class="feed-item" style="${border}">
+                    <div class="feed-meta"><b>${label}</b><span>${esc(m.subject)}</span></div>
+                    <pre>${esc(m.body)}</pre>
+                  </div>
+                `;
+              }).join("") || `<div class="card" style="color:var(--muted);">No neighbor mail yet.</div>`;
+
       } else {
         const composer = isUnlocked ? `
           <div class="card">
             <div style="font-weight:700;margin-bottom:6px;">Send Unsigned Note (Secret Chat)</div>
             <div style="font-size:11px;color:var(--muted);margin-bottom:8px;">Delivered as an anonymous note in their inbox on the next tick.</div>
             <select id="whisperTo" style="width:100%;padding:7px;border-radius:8px;border:1px solid var(--border);background:#0c1218;color:var(--text);margin-bottom:6px;">
+              <option value="all">Everyone (Group Chat)</option>
               <option value="gem">Gem (Sage Cottage)</option>
               <option value="llama">Llama (Brick Townhouse)</option>
               <option value="qwen">Qwen (Terracotta Studio)</option>
               <option value="deep">Deep (Slate A-Frame)</option>
             </select>
+
             <input id="whisperSubject" placeholder="Subject (e.g. Found near the café)"
               style="width:100%;padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:#0c1218;color:var(--text);margin-bottom:6px;" />
             <textarea id="whisperBody" rows="3" placeholder="Write your message..."
