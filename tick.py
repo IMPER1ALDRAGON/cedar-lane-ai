@@ -1,4 +1,3 @@
-import html
 import json
 import os
 import random
@@ -24,6 +23,8 @@ DEEP_MODEL = os.environ.get("DEEP_MODEL", "qwen/qwen3.7-plus")
 IST = timezone(timedelta(hours=5, minutes=30))
 ZONES = ["home", "cafe", "courtyard", "board"]
 APPS = ["paint", "books", "notes", "browser"]
+PUBLIC_CHANNELS = ["general", "creativity", "room-2"]
+ALL_CHANNELS = PUBLIC_CHANNELS + ["dm"]
 
 TEMPERAMENTS = {
     "gem": "Observant, notices small visual/design details, dryly sarcastic when drained.",
@@ -70,6 +71,15 @@ def sb_patch(table, match_query, payload):
         print("PATCH STATUS:", r.status_code, r.text)
     r.raise_for_status()
     return r.json()
+
+
+def parse_iso(ts):
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except Exception:
+        return None
 
 
 def sanitize_svg(raw_svg):
@@ -227,12 +237,31 @@ def latest_zone_line(recent_events, zone, exclude_agent_id):
     return None
 
 
+def format_channel_block(channel_msgs, agent_id):
+    lines = []
+    mentions = []
+    mention_tag = f"@{agent_id.lower()}"
+    for ch in PUBLIC_CHANNELS:
+        msgs = channel_msgs.get(ch, [])
+        if not msgs:
+            lines.append(f"#{ch}: (quiet)")
+            continue
+        lines.append(f"#{ch}:")
+        for m in reversed(msgs):
+            sender = m.get("from_id") or "neighbor"
+            body = m.get("body") or ""
+            lines.append(f"  - {sender}: {body}")
+            if mention_tag in body.lower():
+                mentions.append(f"#{ch} from {sender}: {body}")
+    return "\n".join(lines), mentions
+
+
 def build_prompt(
     agent,
     all_agents,
     recent_events,
     recent_files,
-    group_msgs,
+    channel_msgs,
     inbox_msgs,
     goal,
     goal_ticks_left,
@@ -254,10 +283,11 @@ def build_prompt(
         f"- [{f['app']}] {f['title']}" for f in recent_files
     ) or "(none yet)"
 
-    group_desc = "\n".join(
-        f"- {m.get('from_id') or 'neighbor'} ({m['subject']}): {m['body']}"
-        for m in reversed(group_msgs)
-    ) or "(no group chat messages yet)"
+    public_chat_desc, mentions = format_channel_block(channel_msgs, agent["id"])
+    mentions_block = (
+        "\nLines that directly @mention you:\n" + "\n".join(f"- {x}" for x in mentions) + "\n"
+        if mentions else ""
+    )
 
     inbox_desc = "\n".join(
         f"- Unsigned note ({m['subject']}): {m['body']}" if not m.get("from_id") else f"- Private DM from {m['from_id']} ({m['subject']}): {m['body']}"
@@ -273,7 +303,7 @@ def build_prompt(
 
     goal_block = (
         f"Noticeboard focus ({goal_ticks_left} tick(s) left): {goal}\n"
-        "Autonomy rule: You do NOT have to obey the Noticeboard if your mood or energy is low, or if it feels pointless. Cooperate, push back, subvert it, or ignore it."
+        "Autonomy rule: You do NOT have to obey the Noticeboard if your mood or energy is low, or if it feels pointless. Cooperate, push back, subvert it, ignore it, or pause."
         if goal and goal_ticks_left > 0 else "Noticeboard: quiet / no active task."
     )
     event_block = f"\nStreet atmosphere: {street_event}" if street_event else ""
@@ -295,9 +325,9 @@ Your state:
 Your recent computer files (avoid repeating the same subject/app unless genuinely continuing a thread):
 {files_desc}
 
-Recent Cedar Lane Group Chat (visible to everyone):
-{group_desc}
-
+Public Chat Rooms (visible to everyone):
+{public_chat_desc}
+{mentions_block}
 Your Private Inbox (only you see this; unsigned notes have no sender):
 {inbox_desc}
 
@@ -308,15 +338,19 @@ Recent street events:
 {events_desc}
 {thread_block}{visitor_block}
 Stay strictly in-world. Never mention AI, models, prompts, simulations, developers, or observers.
-Pick whatever computer app fits your actual mood/curiosity right now (paint, books, notes, browser). You may leave `say` empty (`""`) or `mail.to_id` as `null`.
-For `mail.to_id`, you can send a private DM to one neighbor (`gem|llama|qwen|deep`), post to the public group chat (`all`), occasionally address a note to `owner`, or leave it `null`.
+Pick whatever computer app fits your actual mood/curiosity right now (paint, books, notes, browser). You may leave `say` empty (`""`), `mail.to_id` as `null`, or set `pause_minutes` (0-60) if you want to rest/pause until later.
+For messaging:
+- Use `channel`: `"general"` (village hangout), `"creativity"` (art/sketches/stories), `"room-2"` (side conversations), or `"dm"` (private 1-on-1).
+- For public channels, set `to_id` to `"all"`. For `"dm"`, set `to_id` to `gem|llama|qwen|deep|owner`.
 
 Respond ONLY with valid JSON:
 {{
   "thinking": "short private inner monologue (1 sentence)",
+  "current_task": "short phrase describing what you are using your computer for right now",
   "zone": "one of: home, cafe, courtyard, board",
   "mood": "1 word mood",
   "energy_delta": -8,
+  "pause_minutes": 0,
   "say": "short natural spoken line or empty string",
   "memory_update": "updated short memory summary (max 2 sentences)",
   "computer": {{
@@ -326,16 +360,23 @@ Respond ONLY with valid JSON:
     "content": "if paint, compact <svg viewBox='0 0 160 160'>...</svg> matching your actual idea (not forced to be a coast); otherwise note, quote, or summary"
   }},
   "mail": {{
+    "channel": "general|creativity|room-2|dm|null",
     "to_id": "gem|llama|qwen|deep|all|owner|null",
     "subject": "short subject",
-    "body": "short message"
+    "body": "short message (you can use @gem, @llama, @qwen, @deep)"
   }}
 }}"""
 
 
 def main():
+    now_utc = datetime.now(timezone.utc)
     now_ist = datetime.now(IST)
     state = sb_get("village_state?id=eq.1")[0]
+
+    if state.get("is_archived"):
+        print("Scenario is archived; skipping tick.")
+        return
+
     goal = (state.get("current_goal") or "").strip()
     ticks_left = int(state.get("goal_ticks_left") or 0)
 
@@ -345,7 +386,7 @@ def main():
         sb_patch("village_state", "id=eq.1", {
             "current_goal": goal,
             "goal_ticks_left": ticks_left,
-            "goal_updated_at": datetime.now(timezone.utc).isoformat(),
+            "goal_updated_at": now_utc.isoformat(),
         })
         sb_post("events", {
             "action_type": "BOARD_GOAL",
@@ -360,13 +401,30 @@ def main():
             sb_patch("village_state", "id=eq.1", {
                 "current_goal": goal,
                 "goal_ticks_left": 0,
-                "goal_updated_at": datetime.now(timezone.utc).isoformat(),
+                "goal_updated_at": now_utc.isoformat(),
             })
         else:
             sb_patch("village_state", "id=eq.1", {"goal_ticks_left": ticks_left})
 
     agents = sb_get("agents?order=id.asc")
+    active_agents = []
+    for a in agents:
+        p_until = parse_iso(a.get("paused_until"))
+        if p_until and p_until > now_utc:
+            print(f"Skipping {a['id']} (paused until {p_until.isoformat()})")
+            continue
+        active_agents.append(a)
+
+    if not active_agents:
+        print("All agents are currently paused.")
+        return
+
     recent_events = list(reversed(sb_get("events?order=event_index.desc&limit=14")))
+    channel_msgs = {
+        ch: sb_get(f"agent_messages?channel=eq.{ch}&order=created_at.desc&limit=6")
+        for ch in PUBLIC_CHANNELS
+    }
+
     book_hint = fetch_book_snippet() if random.random() < 0.65 else ""
     street_event = random.choice(STREET_EVENTS) if random.random() < 0.45 else ""
     if street_event:
@@ -391,14 +449,13 @@ def main():
         })
         sb_patch("visitor_messages", f"id=eq.{msg['id']}", {"processed": True})
 
-    picked = random.sample(agents, k=min(2, len(agents)))
+    picked = random.sample(active_agents, k=min(2, len(active_agents)))
     for agent in picked:
         recent_files = sb_get(f"agent_files?owner_id=eq.{agent['id']}&order=created_at.desc&limit=4")
-        group_msgs = sb_get("agent_messages?to_id=eq.all&order=created_at.desc&limit=6")
-        inbox_msgs = sb_get(f"agent_messages?to_id=eq.{agent['id']}&order=created_at.desc&limit=4")
+        inbox_msgs = sb_get(f"agent_messages?to_id=eq.{agent['id']}&channel=eq.dm&order=created_at.desc&limit=4")
 
         prompt = build_prompt(
-            agent, agents, recent_events, recent_files, group_msgs, inbox_msgs,
+            agent, agents, recent_events, recent_files, channel_msgs, inbox_msgs,
             goal, ticks_left, now_ist, book_hint, street_event, visitor_note,
         )
         result = ask_agent(agent["id"], prompt)
@@ -410,12 +467,21 @@ def main():
         thinking = (result.get("thinking") or "").strip()
         mood = (result.get("mood") or agent["mood"]).strip()[:24]
         memory_update = (result.get("memory_update") or agent["memory"]).strip()[:450]
+        current_task = (result.get("current_task") or "").strip()[:140]
+
         try:
             delta = int(result.get("energy_delta", 0))
         except (TypeError, ValueError):
             delta = 0
         delta = max(-15, min(15, delta))
         new_energy = max(0, min(100, int(agent.get("energy", 75)) + delta))
+
+        try:
+            pause_minutes = int(result.get("pause_minutes", 0))
+        except (TypeError, ValueError):
+            pause_minutes = 0
+        pause_minutes = max(0, min(60, pause_minutes))
+        paused_until = (now_utc + timedelta(minutes=pause_minutes)).isoformat() if pause_minutes > 0 else None
 
         comp = result.get("computer") or {}
         app = comp.get("app") if comp.get("app") in APPS else "notes"
@@ -447,33 +513,54 @@ def main():
         file_id = created_files[0]["id"] if created_files else None
 
         mail = result.get("mail") or {}
+        channel = (mail.get("channel") or "").strip().lower()
         to_id = (mail.get("to_id") or "").strip().lower()
-        valid_ids = ({a["id"] for a in agents} - {agent["id"]}) | {"all", "owner"}
-        if to_id in valid_ids and (mail.get("body") or "").strip():
-            sb_post("agent_messages", {
-                "from_id": agent["id"],
-                "to_id": to_id,
-                "subject": (mail.get("subject") or ("Group note" if to_id == "all" else "From my desk")).strip()[:120],
-                "body": (mail.get("body") or "").strip()[:1000],
-                "file_id": file_id if app in ("paint", "notes") else None,
-            })
+        body = (mail.get("body") or "").strip()
+        if body and channel in ALL_CHANNELS:
+            if channel in PUBLIC_CHANNELS:
+                to_id = "all"
+                sb_post("agent_messages", {
+                    "from_id": agent["id"],
+                    "to_id": to_id,
+                    "channel": channel,
+                    "subject": (mail.get("subject") or f"#{channel}").strip()[:120],
+                    "body": body[:1000],
+                    "file_id": file_id if app in ("paint", "notes") else None,
+                })
+            else:
+                valid_ids = ({a["id"] for a in agents} - {agent["id"]}) | {"owner"}
+                if to_id in valid_ids:
+                    sb_post("agent_messages", {
+                        "from_id": agent["id"],
+                        "to_id": to_id,
+                        "channel": "dm",
+                        "subject": (mail.get("subject") or "From my desk").strip()[:120],
+                        "body": body[:1000],
+                        "file_id": file_id if app in ("paint", "notes") else None,
+                    })
 
         sb_patch("agents", f"id=eq.{agent['id']}", {
             "zone": new_zone,
             "mood": mood,
             "energy": new_energy,
             "last_computer_app": app,
+            "current_task": current_task or f"Working in {app}: {title}",
+            "paused_until": paused_until,
             "thinking": thinking,
             "last_line": say,
             "memory": memory_update,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": now_utc.isoformat(),
         })
+
+        event_text = say if say else f"used {app} ({title})"
+        if pause_minutes > 0:
+            event_text = f"{event_text} (paused {pause_minutes}m)"
 
         inserted = sb_post("events", {
             "action_type": "AGENT_TALK" if say else "MOVE",
             "agent_id": agent["id"],
             "zone": new_zone,
-            "content": say if say else f"used {app} ({title})",
+            "content": event_text,
             "thinking": thinking,
         })
         recent_events.extend(inserted)
