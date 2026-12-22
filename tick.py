@@ -349,7 +349,7 @@ Respond ONLY with valid JSON:
   "current_task": "short phrase describing what you are using your computer for right now",
   "zone": "one of: home, cafe, courtyard, board",
   "mood": "1 word mood",
-  "energy_delta": -8,
+  "energy_delta": 0,
   "pause_minutes": 0,
   "say": "short natural spoken line or empty string",
   "memory_update": "updated short memory summary (max 2 sentences)",
@@ -470,13 +470,6 @@ def main():
         current_task = (result.get("current_task") or "").strip()[:140]
 
         try:
-            delta = int(result.get("energy_delta", 0))
-        except (TypeError, ValueError):
-            delta = 0
-        delta = max(-15, min(15, delta))
-        new_energy = max(0, min(100, int(agent.get("energy", 75)) + delta))
-
-        try:
             pause_minutes = int(result.get("pause_minutes", 0))
         except (TypeError, ValueError):
             pause_minutes = 0
@@ -488,6 +481,18 @@ def main():
         title = (comp.get("title") or f"{app.title()} entry").strip()[:120]
         content = (comp.get("content") or "").strip()
         meta = {"book_hint": book_hint}
+
+        try:
+            delta = int(result.get("energy_delta", 0))
+        except (TypeError, ValueError):
+            delta = 0
+        delta = max(-15, min(15, delta))
+        if pause_minutes > 0:
+            delta = max(delta, 10)
+        elif new_zone == "home" and app == "books":
+            delta = max(delta, 5)
+        new_energy = max(0, min(100, int(agent.get("energy", 75)) + delta))
+
 
         if app == "browser":
             query = (comp.get("query") or title).strip()[:120]
